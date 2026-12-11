@@ -9,31 +9,19 @@ Each case is a 5-tuple:
   4. incorrect SQL that the system generates
   5. incorrect answer (from running wrong SQL)
 
+The LLM side uses the same pipeline as the web app (sql_engine.py), so
+these cases show whether the current prompt still gets them wrong.
+
 Run:
-  python3 hard_test_cases.py --db /Users/zenishborad/Assignment3/bitcoin.db
+  python3 hard_test_cases.py --db bitcoin.db
 """
 
 import argparse
 import os
 import sqlite3
 
-# NOTE: Using Google Gemini API instead of OpenAI (same pattern, free tier)
-from google import genai
-from google.genai import types
-import re
+import sql_engine
 
-MODEL = "gemini-2.5-flash"
-
-SYSTEM_PROMPT = (
-    "You are a SQL developer that is expert in Bitcoin and you answer natural "
-    "language questions about the bitcoind database in a sqlite database. "
-    "You always only respond with SQL statements that are correct."
-)
-
-# -----------------------------------------------------------------------
-# The 3 hard test cases
-# Each: (question, correct_sql, explanation_of_why_llm_fails)
-# -----------------------------------------------------------------------
 HARD_CASES = [
     (
         # HARD CASE 1: Requires understanding of Bitcoin coinbase transactions
@@ -137,42 +125,6 @@ ORDER BY total_value_moved DESC;
 ]
 
 
-def extract_schema(db_path):
-    conn = sqlite3.connect(db_path)
-    rows = conn.execute(
-        "SELECT sql FROM sqlite_master "
-        "WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' "
-        "ORDER BY type DESC"
-    ).fetchall()
-    conn.close()
-    return "\n".join(r[0].strip() + ";" for r in rows)
-
-
-def clean_sql(text):
-    text = text.strip()
-    text = re.sub(r"^```(?:sql)?", "", text, flags=re.IGNORECASE).strip()
-    text = re.sub(r"```$", "", text).strip()
-    return text
-
-
-def generate_sql(question, schema):
-    client = genai.Client()
-    user_prompt = (
-        f"Database schema:\n{schema}\n\n"
-        f"Question: {question}\n\n"
-        "Return only a single SQLite query that answers the question."
-    )
-    resp = client.models.generate_content(
-        model=MODEL,
-        contents=user_prompt,
-        config=types.GenerateContentConfig(
-            system_instruction=SYSTEM_PROMPT,
-            temperature=0,
-        ),
-    )
-    return clean_sql(resp.text)
-
-
 def run_sql(db_path, sql):
     uri = f"file:{os.path.abspath(db_path)}?mode=ro"
     conn = sqlite3.connect(uri, uri=True)
@@ -202,7 +154,7 @@ def main():
         print(f"database not found: {args.db}")
         return
 
-    schema = extract_schema(args.db)
+    schema = sql_engine.extract_schema(args.db)
 
     print("=" * 70)
     print("TASK 6: THREE HARD TEST CASES THAT BREAK THE SYSTEM")
@@ -221,14 +173,18 @@ def main():
         print(f"\nCORRECT ANSWER:\n  {correct_ans}")
 
         # run LLM
-        print(f"\nGenerating LLM SQL...")
-        llm_sql = generate_sql(question, schema)
-        llm_rows, llm_err = run_sql(args.db, llm_sql)
+        print("\nGenerating LLM SQL...")
+        llm_sql, _ = sql_engine.generate_sql(question, schema)
+        if llm_sql == sql_engine.CANNOT_ANSWER:
+            llm_rows, llm_err = None, "model declined (CANNOT_ANSWER)"
+        else:
+            llm_rows, llm_err = run_sql(args.db, llm_sql)
         llm_ans = fmt(llm_rows) if llm_err is None else f"ERROR: {llm_err}"
         print(f"\nLLM SQL:\n{llm_sql}")
         print(f"\nLLM ANSWER:\n  {llm_ans}")
 
-        match = (correct_err is None and llm_err is None and llm_ans == correct_ans)
+        match = (correct_err is None and llm_err is None
+                 and sql_engine.results_match(correct_rows, llm_rows))
         print(f"\nRESULT: {'PASS (not hard enough!)' if match else 'FAIL (as expected)'}")
 
     print(f"\n{'='*70}")

@@ -183,3 +183,9 @@ h3 { font-size: 0.95rem; color: var(--text-2); font-weight: 600; margin-bottom: 
   .types .row { grid-template-columns: 110px 1fr 56px; }
   .tk { font-size: 20px; }
 }
+
+/* follow-up questions, explanation, auto-repair note */
+.convo-note { color: var(--muted); font-size: 0.85rem; margin: 8px 0 0; }
+.convo-note .link { margin-left: 6px; font-size: inherit; }
+.answer-expl { color: var(--text-2); margin: 4px 0 8px; }
+.fix-note { font-size: 0.85rem; margin: 6px 0; }
