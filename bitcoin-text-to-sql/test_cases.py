@@ -8,6 +8,7 @@ Run (gold answers only):
 Also compare against LLM:
   python3 test_cases.py --db /abs/path.db --with-llm
   python3 test_cases.py --db /abs/path.db --with-llm --fair   # column order doesn't matter
+  python3 test_cases.py --db /abs/path.db --with-llm --fair --extended   # + 7 more questions
 """
 
 import argparse
@@ -46,6 +47,28 @@ TESTS = [
      "JOIN transactions t ON o.txid = t.txid "
      "JOIN blocks b ON t.block_hash = b.hash "
      "GROUP BY b.height ORDER BY total_value DESC LIMIT 1;"),
+]
+
+# Extra questions on fees, dates, addresses and the UTXO links between tables.
+# Not part of the original 12 in test_results.txt; run with --extended.
+EXTENDED = [
+    ("easy", "What is the total of all transaction fees in BTC?",
+     "SELECT SUM(fee) FROM transactions;"),
+    ("medium", "How many outputs pay to native SegWit (P2WPKH) addresses?",
+     "SELECT COUNT(*) FROM tx_outputs WHERE script_pubkey_type = 'witness_v0_keyhash';"),
+    ("medium", "On which date was the earliest block in the database mined?",
+     "SELECT date(MIN(time), 'unixepoch') FROM blocks;"),
+    ("medium", "Which transaction paid the highest fee?",
+     "SELECT txid, fee FROM transactions WHERE fee IS NOT NULL ORDER BY fee DESC LIMIT 1;"),
+    ("hard", "Which address received the most BTC in total?",
+     "SELECT address, SUM(value) AS total FROM tx_outputs WHERE address IS NOT NULL "
+     "GROUP BY address ORDER BY total DESC LIMIT 1;"),
+    ("hard", "How many transactions were confirmed on each day?",
+     "SELECT date(b.time, 'unixepoch') AS day, COUNT(*) FROM transactions t "
+     "JOIN blocks b ON b.hash = t.block_hash GROUP BY day ORDER BY day;"),
+    ("hard", "How many outputs created in these blocks were spent by a later transaction in the database?",
+     "SELECT COUNT(*) FROM tx_outputs o WHERE EXISTS "
+     "(SELECT 1 FROM tx_inputs i WHERE i.prev_txid = o.txid AND i.prev_vout = o.n);"),
 ]
 
 
@@ -88,6 +111,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--db", required=True)
     ap.add_argument("--with-llm", action="store_true")
+    ap.add_argument("--extended", action="store_true",
+                    help=f"also run the {len(EXTENDED)} extra questions (fees, dates, addresses)")
     ap.add_argument("--fair", action="store_true",
                     help="ignore column order and extra columns when comparing results")
     args = ap.parse_args()
@@ -108,7 +133,8 @@ def main():
 
     passed = 0
     failed = 0
-    for i, (level, q, gold) in enumerate(TESTS, 1):
+    tests = TESTS + (EXTENDED if args.extended else [])
+    for i, (level, q, gold) in enumerate(tests, 1):
         gold_rows, gold_err = run(args.db, gold)
         gold_ans = fmt(gold_rows) if gold_err is None else f"ERROR: {gold_err}"
 

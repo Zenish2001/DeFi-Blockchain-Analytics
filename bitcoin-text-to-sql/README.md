@@ -10,6 +10,7 @@ Ask questions about real Bitcoin blocks in plain English. Gemini writes the SQL,
 
 - **Ask** things like *"Which 5 transactions moved the most BTC?"* and see the SQL, a one-line explanation of it, the result, a chart when it fits, and how long it took. Download results as CSV.
 - **Ask follow-ups** like *"now only the top 3"* or *"and per day?"*: the last three questions and their SQL go along as context.
+- **Cached answers**: a repeated standalone question (including the example buttons) is answered from memory without calling Gemini or counting against the limits.
 - **Self-correction**: if the generated SQL fails (wrong column, syntax error), the error goes back to Gemini once and the fixed query runs. The page says when that happened.
 - **Explore** every synced block, its largest transactions, and each transaction's inputs and outputs.
 - **See the dataset** at a glance: blocks, transactions, fees, addresses and output types (SegWit, Taproot, legacy).
@@ -25,7 +26,7 @@ Questions that aren't about this data (*"What's the weather?"*) are declined ins
 | Data engineering | Normalized SQLite schema, indexes, resumable sync |
 | AI | Gemini Text-to-SQL with JSON output, schema + domain notes + few-shot examples in the prompt, conversation context, error-driven self-repair, refusing off-topic questions, benchmarking |
 | Backend | Python, Flask, SQL safety (read-only connection, SQLite authorizer allowing only reads, single statement, time and row limits), rate limiting |
-| Testing | pytest suite with a synthetic database and a fake LLM (no API key needed) |
+| Testing | pytest suite with a synthetic database and a fake LLM (no API key needed), run by GitHub Actions |
 | Frontend | JavaScript, SVG charts, block and transaction explorer |
 | DevOps | Docker, Gunicorn, AWS EC2 |
 
@@ -70,8 +71,12 @@ python chat_ui.py --db bitcoin.db          # http://localhost:5000
 # command line only (omit the question for an interactive session with follow-ups)
 python text_to_sql.py "how many blocks are there?" --db bitcoin.db
 
-# benchmark (--fair: compare the data, not column order)
-python test_cases.py --db bitcoin.db --with-llm --fair
+# benchmark (--fair: compare the data, not column order; --extended: 7 more
+# questions on fees, dates, addresses and spent outputs)
+python test_cases.py --db bitcoin.db --with-llm --fair --extended
+
+# the three questions chosen to break the system
+python hard_test_cases.py --db bitcoin.db
 
 # unit tests (no API key or database needed)
 pip install pytest && python -m pytest tests
@@ -97,5 +102,6 @@ Behind a reverse proxy (nginx, a load balancer), add `-e TRUST_PROXY=1` so the p
 | `templates/`, `static/` | The web page |
 | `text_to_sql.py` | Same pipeline from the command line |
 | `test_cases.py`, `test_results.txt` | The 12-question benchmark and its results |
-| `tests/` | Unit tests for `sql_engine.py` |
+| `hard_test_cases.py` | Three hard questions that break the system |
+| `tests/` | Unit tests for `sql_engine.py` and the web app's `/ask` route |
 | `fetch_prices.py` | Optional BTC price history table |

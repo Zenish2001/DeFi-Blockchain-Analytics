@@ -5,7 +5,7 @@ chat_ui.py - Web UI for the Bitcoin Text-to-SQL pipeline.
   - Ask in plain English: Gemini writes SQLite, which runs read-only
     against bitcoin.db (blocks synced from a Bitcoin Core full node).
   - Dataset overview, block and transaction explorer, schema browser,
-    and the 12-question accuracy benchmark from test_results.txt.
+    and the accuracy benchmark from test_results.txt.
 
 Usage:
   pip3 install -r requirements.txt
@@ -20,6 +20,7 @@ import os
 import re
 import sqlite3
 import time
+from collections import OrderedDict
 
 import requests
 from flask import Flask, abort, jsonify, render_template, request
@@ -155,7 +156,7 @@ def table_columns():
 
 
 def parse_benchmark():
-    """Read the 12-question benchmark results that test_cases.py wrote."""
+    """Read the benchmark results that test_cases.py wrote."""
     path = os.path.join(HERE, "test_results.txt")
     if not os.path.exists(path):
         return []
@@ -310,6 +311,35 @@ def resolve(h):
     return jsonify({"type": None})
 
 
+# Answers to repeated questions (no conversation context) are served from
+# memory: the database is read-only, so an answer never goes stale, and the
+# example chips don't spend Gemini quota every time someone clicks them.
+CACHE_SIZE = 200
+_cache = OrderedDict()
+_cache_lock = threading.Lock()
+
+
+def cache_key(question):
+    return re.sub(r"[^a-z0-9 ]", "", re.sub(r"\s+", " ", question.lower())).strip()
+
+
+def cache_get(question):
+    with _cache_lock:
+        k = cache_key(question)
+        if k in _cache:
+            _cache.move_to_end(k)
+            return _cache[k]
+    return None
+
+
+def cache_put(question, result):
+    with _cache_lock:
+        _cache[cache_key(question)] = result
+        _cache.move_to_end(cache_key(question))
+        while len(_cache) > CACHE_SIZE:
+            _cache.popitem(last=False)
+
+
 def clean_history(raw):
     """Previous question/SQL pairs the browser sends for follow-up questions."""
     out = []
@@ -325,17 +355,25 @@ def ask():
     question = str(body.get("question", "")).strip()[:500]
     if not question:
         return jsonify({"error": "empty question"})
+    history = clean_history(body.get("history"))
+    if not history:
+        hit = cache_get(question)
+        if hit:
+            return jsonify({**hit, "cached": True})
     limited = _rate_limited(client_ip())
     if limited:
         return jsonify({"error": limited})
     try:
-        r = sql_engine.answer(question, DB_PATH, history=clean_history(body.get("history")),
+        r = sql_engine.answer(question, DB_PATH, history=history,
                               max_rows=MAX_ROWS, timeout_s=QUERY_TIMEOUT_SEC)
     except Exception as e:
         return jsonify({"error": f"The model request failed: {e}"})
     if "rows" in r:
         r["max_rows"] = MAX_ROWS
         r["chart"] = should_chart(r["cols"], r["rows"])
+    # Cache only clean answers to standalone questions (follow-ups depend on context).
+    if not history and ("rows" in r or r.get("cannot_answer")) and not r.get("error"):
+        cache_put(question, r)
     return jsonify(r)
 
 
