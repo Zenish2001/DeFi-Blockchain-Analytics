@@ -15,8 +15,9 @@ Two projects in one repository: a token exchange I built from scratch in Solidit
 | Web3 frontend | React, Vite, Ethers.js v6, MetaMask, reading event logs (`eth_getLogs`) |
 | Blockchain data | Bitcoin Core RPC, data modeling (blocks, transactions, inputs, outputs) |
 | Backend and data | Python, SQLite, SQL, Flask |
-| AI | LLM Text-to-SQL with Gemini, prompt design, accuracy benchmark |
-| DevOps | Docker, AWS EC2, Vercel |
+| AI | LLM Text-to-SQL with Gemini: prompt design with domain notes and examples, JSON output, conversation context, self-repair, accuracy benchmark |
+| Testing | Hardhat (100% coverage), pytest with a fake LLM |
+| DevOps | Docker, AWS EC2, Vercel, GitHub Actions |
 
 ## Requirements
 
@@ -53,8 +54,10 @@ Details: [simple-amm/README.md](simple-amm/README.md) · [amm-web-ui/README.md](
 ![Bitcoin Text-to-SQL](docs/bitcoin.png)
 
 - Blocks synced from my own **Bitcoin Core full node** over RPC into a normalized **SQLite** database (blocks, transactions, inputs, outputs).
-- **Gemini** turns a question into SQL, which runs **read-only** with time and row limits. **9 of 12** correct on my benchmark, wrong answers included on the page.
-- Also has a dataset overview, a block and transaction explorer, and a schema browser.
+- **Gemini** turns a question into SQL plus a one-line explanation. The query runs **read-only** (a SQLite authorizer permits only reads) with time and row limits.
+- **Follow-up questions** ("now only the top 3"), **automatic repair** of SQL that fails, and **cached answers** for repeated questions.
+- **9 of 12** correct on my original benchmark, wrong answers included on the page; a fairer grader and 7 more questions are included.
+- Also has a dataset overview, a block and transaction explorer, and a schema browser. 28 unit tests run in GitHub Actions.
 
 ```bash
 cd bitcoin-text-to-sql
