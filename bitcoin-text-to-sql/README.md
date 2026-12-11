@@ -91,6 +91,17 @@ docker run -p 8000:8000 -e GEMINI_API_KEY=... -v /path/to/data:/data:ro btc-sql
 
 Behind a reverse proxy (nginx, a load balancer), add `-e TRUST_PROXY=1` so the per-visitor limit uses the `X-Forwarded-For` address. Without a proxy, leave it off: otherwise anyone could fake that header to get around the limit. `GEMINI_MODEL` overrides the model (default `gemini-2.5-flash`).
 
+## Screenshots
+
+`screenshots.py` captures the README images from a running copy of the app, so they always match the current page. Start the app on the real database, then:
+
+```bash
+pip install playwright && playwright install chromium
+python screenshots.py --url http://localhost:5000
+```
+
+It writes `docs/bitcoin.png` (an answered question), `docs/bitcoin-dataset.png`, `docs/bitcoin-explorer.png` and `docs/bitcoin-accuracy.png`. The question uses one Gemini call.
+
 ## Files
 
 | File | Purpose |
@@ -103,5 +114,6 @@ Behind a reverse proxy (nginx, a load balancer), add `-e TRUST_PROXY=1` so the p
 | `text_to_sql.py` | Same pipeline from the command line |
 | `test_cases.py`, `test_results.txt` | The 12-question benchmark and its results |
 | `hard_test_cases.py` | Three hard questions that break the system |
+| `screenshots.py` | Captures the README screenshots from the running app |
 | `tests/` | Unit tests for `sql_engine.py` and the web app's `/ask` route |
 | `fetch_prices.py` | Optional BTC price history table |
