@@ -50,11 +50,25 @@
   document.querySelectorAll("#chips button").forEach((b) =>
     b.addEventListener("click", () => {
       $("q").value = b.textContent;
-      ask(b.textContent);
+      ask(b.textContent, true); // examples are standalone, so they can come from the cache
     })
   );
 
-  async function ask(question) {
+  // Recent question/SQL pairs, sent with each question so follow-ups like
+  // "now only the top 3" or "and for the last block?" work.
+  let convo = [];
+  const resetBtn = $("reset-convo");
+  function updateReset() {
+    if (resetBtn) resetBtn.hidden = convo.length === 0;
+  }
+  if (resetBtn)
+    resetBtn.addEventListener("click", () => {
+      convo = [];
+      updateReset();
+      $("q").focus();
+    });
+
+  async function ask(question, standalone = false) {
     const btn = $("ask-btn");
     btn.disabled = true;
     const card = document.createElement("div");
@@ -62,8 +76,14 @@
     card.innerHTML = `<div class="answer-q">${esc(question)}</div><div class="loading">Writing SQL with Gemini and running it</div>`;
     $("answers").prepend(card);
     try {
-      const res = await fetch("/ask", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question }) });
-      renderAnswer(card, question, await res.json());
+      const res = await fetch("/ask", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question, history: standalone ? [] : convo.slice(-3) }) });
+      const d = await res.json();
+      renderAnswer(card, question, d);
+      if (d.sql && !d.error && !d.cannot_answer) {
+        convo.push({ question, sql: d.sql });
+        convo = convo.slice(-3);
+        updateReset();
+      }
     } catch (err) {
       card.querySelector(".loading").outerHTML = `<p class="err">Couldn't reach the server. ${esc(err.message)}</p>`;
     } finally {
@@ -74,10 +94,13 @@
   function renderAnswer(card, question, d) {
     let html = `<div class="answer-q">${esc(question)}</div>`;
     if (d.cannot_answer) {
-      card.innerHTML = html + `<p class="notice">That question isn't about the Bitcoin data in this database, so the model declined to write SQL for it. That's the intended behaviour.</p>`;
+      card.innerHTML = html + `<p class="notice">That question isn't about the Bitcoin data in this database, so the model declined to write SQL for it. That's the intended behaviour.</p>${d.explanation ? `<p class="muted">${esc(d.explanation)}</p>` : ""}`;
       return;
     }
+    if (d.explanation) html += `<p class="answer-expl">${esc(d.explanation)}</p>`;
     if (d.sql) html += `<div class="sql">${esc(d.sql)}</div>`;
+    if (d.repaired && !d.error)
+      html += `<p class="muted fix-note">The first SQL failed (${esc(d.first_error || "error")}), so the error was sent back to Gemini and it fixed the query.</p>`;
     if (d.error) {
       card.innerHTML = html + `<p class="err">${esc(d.error)}</p>`;
       return;
@@ -85,7 +108,7 @@
     const rows = d.rows || [];
     const cols = d.cols || [];
     html += `<div class="answer-meta">
-      <span>Gemini ${(d.llm_ms / 1000).toFixed(1)} s</span><span>Query ${num(d.query_ms)} ms</span>
+      ${d.cached ? `<span title="Same question asked before; served from memory without calling Gemini">Cached answer</span>` : `<span>Gemini ${(d.llm_ms / 1000).toFixed(1)} s</span><span>Query ${num(d.query_ms)} ms</span>`}
       <span>${num(rows.length)} row${rows.length === 1 ? "" : "s"}${d.capped ? ` (first ${d.max_rows} shown)` : ""}</span>
       <span class="spacer"></span>
       <button class="btn btn-sm" data-copy>Copy SQL</button>

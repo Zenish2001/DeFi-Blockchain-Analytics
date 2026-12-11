@@ -3,10 +3,12 @@
 test_cases.py - Task 5: 12 text-to-SQL test cases of varying difficulty.
 
 Run (gold answers only):
-  python3 test_cases.py --db /Users/zenishborad/Assignment3/bitcoin.db
+  python3 test_cases.py --db bitcoin.db
 
 Also compare against LLM:
   python3 test_cases.py --db /abs/path.db --with-llm
+  python3 test_cases.py --db /abs/path.db --with-llm --fair   # column order doesn't matter
+  python3 test_cases.py --db /abs/path.db --with-llm --fair --extended   # + 7 more questions
 """
 
 import argparse
@@ -14,6 +16,8 @@ import os
 import sqlite3
 import sys
 import time
+
+from sql_engine import results_match
 
 TESTS = [
     ("easy", "How many blocks are stored in the database?",
@@ -43,6 +47,28 @@ TESTS = [
      "JOIN transactions t ON o.txid = t.txid "
      "JOIN blocks b ON t.block_hash = b.hash "
      "GROUP BY b.height ORDER BY total_value DESC LIMIT 1;"),
+]
+
+# Extra questions on fees, dates, addresses and the UTXO links between tables.
+# Not part of the original 12 in test_results.txt; run with --extended.
+EXTENDED = [
+    ("easy", "What is the total of all transaction fees in BTC?",
+     "SELECT SUM(fee) FROM transactions;"),
+    ("medium", "How many outputs pay to native SegWit (P2WPKH) addresses?",
+     "SELECT COUNT(*) FROM tx_outputs WHERE script_pubkey_type = 'witness_v0_keyhash';"),
+    ("medium", "On which date was the earliest block in the database mined?",
+     "SELECT date(MIN(time), 'unixepoch') FROM blocks;"),
+    ("medium", "Which transaction paid the highest fee?",
+     "SELECT txid, fee FROM transactions WHERE fee IS NOT NULL ORDER BY fee DESC LIMIT 1;"),
+    ("hard", "Which address received the most BTC in total?",
+     "SELECT address, SUM(value) AS total FROM tx_outputs WHERE address IS NOT NULL "
+     "GROUP BY address ORDER BY total DESC LIMIT 1;"),
+    ("hard", "How many transactions were confirmed on each day?",
+     "SELECT date(b.time, 'unixepoch') AS day, COUNT(*) FROM transactions t "
+     "JOIN blocks b ON b.hash = t.block_hash GROUP BY day ORDER BY day;"),
+    ("hard", "How many outputs created in these blocks were spent by a later transaction in the database?",
+     "SELECT COUNT(*) FROM tx_outputs o WHERE EXISTS "
+     "(SELECT 1 FROM tx_inputs i WHERE i.prev_txid = o.txid AND i.prev_vout = o.n);"),
 ]
 
 
@@ -85,6 +111,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--db", required=True)
     ap.add_argument("--with-llm", action="store_true")
+    ap.add_argument("--extended", action="store_true",
+                    help=f"also run the {len(EXTENDED)} extra questions (fees, dates, addresses)")
+    ap.add_argument("--fair", action="store_true",
+                    help="ignore column order and extra columns when comparing results")
     args = ap.parse_args()
 
     if not os.path.exists(args.db):
@@ -94,15 +124,17 @@ def main():
     schema = None
     if args.with_llm:
         try:
-            from text_to_sql import generate_sql, extract_schema
-            gen_sql = generate_sql
+            from sql_engine import extract_schema
+            from text_to_sql import generate_sql_text
+            gen_sql = generate_sql_text
             schema = extract_schema(args.db)
         except Exception as e:
             sys.exit(f"could not load text_to_sql.py: {e}")
 
     passed = 0
     failed = 0
-    for i, (level, q, gold) in enumerate(TESTS, 1):
+    tests = TESTS + (EXTENDED if args.extended else [])
+    for i, (level, q, gold) in enumerate(tests, 1):
         gold_rows, gold_err = run(args.db, gold)
         gold_ans = fmt(gold_rows) if gold_err is None else f"ERROR: {gold_err}"
 
@@ -125,14 +157,18 @@ def main():
 
             llm_rows, llm_err = run(args.db, llm)
             llm_ans = fmt(llm_rows) if llm_err is None else f"ERROR: {llm_err}"
-            ok = (llm_err is None) and (llm_ans == gold_ans)
+            exact = (llm_err is None) and (llm_ans == gold_ans)
+            # Fair grading: same rows, but column order and extra/missing
+            # identifier columns don't count as wrong (see sql_engine.results_match).
+            ok = exact or (args.fair and llm_err is None and results_match(gold_rows, llm_rows))
             if ok:
                 passed += 1
             else:
                 failed += 1
             print(f"LLM SQL: {llm}")
             print(f"LLM ANS: {llm_ans}")
-            print(f"RESULT:  {'✅ PASS' if ok else '❌ FAIL'}")
+            note = "" if exact or not ok else " (same data, different columns)"
+            print(f"RESULT:  {'✅ PASS' if ok else '❌ FAIL'}{note}")
 
     if gen_sql:
         total = passed + failed
