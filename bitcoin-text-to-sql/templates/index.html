@@ -30,7 +30,7 @@
     <p>
       Type a question in plain English. Gemini turns it into SQL, and the query runs read-only against
       real blocks I synced from my own Bitcoin Core full node into a normalized SQLite database.
-      You see the SQL, the result and how long it took.
+      You see the SQL, a one-line explanation, the result and how long it took.
     </p>
     <form id="ask-form" class="ask">
       <input id="q" type="text" maxlength="500" autocomplete="off" placeholder="e.g. Which 5 transactions moved the most BTC?" />
@@ -105,7 +105,7 @@
   <section class="section" id="accuracy">
     <div class="section-head">
       <h2>How accurate is it?</h2>
-      <p class="muted" id="acc-sub">I wrote 12 test questions with known answers (easy to hard) and compared Gemini's SQL results against mine.</p>
+      <p class="muted" id="acc-sub">Test questions with known answers (easy to hard), comparing Gemini's SQL results against mine.</p>
     </div>
     <div class="panel table-panel">
       <div class="table-wrap">
