@@ -50,7 +50,7 @@
   document.querySelectorAll("#chips button").forEach((b) =>
     b.addEventListener("click", () => {
       $("q").value = b.textContent;
-      ask(b.textContent);
+      ask(b.textContent, true); // examples are standalone, so they can come from the cache
     })
   );
 
@@ -68,7 +68,7 @@
       $("q").focus();
     });
 
-  async function ask(question) {
+  async function ask(question, standalone = false) {
     const btn = $("ask-btn");
     btn.disabled = true;
     const card = document.createElement("div");
@@ -76,7 +76,7 @@
     card.innerHTML = `<div class="answer-q">${esc(question)}</div><div class="loading">Writing SQL with Gemini and running it</div>`;
     $("answers").prepend(card);
     try {
-      const res = await fetch("/ask", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question, history: convo.slice(-3) }) });
+      const res = await fetch("/ask", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question, history: standalone ? [] : convo.slice(-3) }) });
       const d = await res.json();
       renderAnswer(card, question, d);
       if (d.sql && !d.error && !d.cannot_answer) {
@@ -108,7 +108,7 @@
     const rows = d.rows || [];
     const cols = d.cols || [];
     html += `<div class="answer-meta">
-      <span>Gemini ${(d.llm_ms / 1000).toFixed(1)} s</span><span>Query ${num(d.query_ms)} ms</span>
+      ${d.cached ? `<span title="Same question asked before; served from memory without calling Gemini">Cached answer</span>` : `<span>Gemini ${(d.llm_ms / 1000).toFixed(1)} s</span><span>Query ${num(d.query_ms)} ms</span>`}
       <span>${num(rows.length)} row${rows.length === 1 ? "" : "s"}${d.capped ? ` (first ${d.max_rows} shown)` : ""}</span>
       <span class="spacer"></span>
       <button class="btn btn-sm" data-copy>Copy SQL</button>
