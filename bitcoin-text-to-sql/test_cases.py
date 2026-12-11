@@ -3,10 +3,11 @@
 test_cases.py - Task 5: 12 text-to-SQL test cases of varying difficulty.
 
 Run (gold answers only):
-  python3 test_cases.py --db /Users/zenishborad/Assignment3/bitcoin.db
+  python3 test_cases.py --db bitcoin.db
 
 Also compare against LLM:
   python3 test_cases.py --db /abs/path.db --with-llm
+  python3 test_cases.py --db /abs/path.db --with-llm --fair   # column order doesn't matter
 """
 
 import argparse
@@ -14,6 +15,8 @@ import os
 import sqlite3
 import sys
 import time
+
+from sql_engine import results_match
 
 TESTS = [
     ("easy", "How many blocks are stored in the database?",
@@ -85,6 +88,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--db", required=True)
     ap.add_argument("--with-llm", action="store_true")
+    ap.add_argument("--fair", action="store_true",
+                    help="ignore column order and extra columns when comparing results")
     args = ap.parse_args()
 
     if not os.path.exists(args.db):
@@ -94,8 +99,9 @@ def main():
     schema = None
     if args.with_llm:
         try:
-            from text_to_sql import generate_sql, extract_schema
-            gen_sql = generate_sql
+            from sql_engine import extract_schema
+            from text_to_sql import generate_sql_text
+            gen_sql = generate_sql_text
             schema = extract_schema(args.db)
         except Exception as e:
             sys.exit(f"could not load text_to_sql.py: {e}")
@@ -125,14 +131,18 @@ def main():
 
             llm_rows, llm_err = run(args.db, llm)
             llm_ans = fmt(llm_rows) if llm_err is None else f"ERROR: {llm_err}"
-            ok = (llm_err is None) and (llm_ans == gold_ans)
+            exact = (llm_err is None) and (llm_ans == gold_ans)
+            # Fair grading: same rows, but column order and extra/missing
+            # identifier columns don't count as wrong (see sql_engine.results_match).
+            ok = exact or (args.fair and llm_err is None and results_match(gold_rows, llm_rows))
             if ok:
                 passed += 1
             else:
                 failed += 1
             print(f"LLM SQL: {llm}")
             print(f"LLM ANS: {llm_ans}")
-            print(f"RESULT:  {'✅ PASS' if ok else '❌ FAIL'}")
+            note = "" if exact or not ok else " (same data, different columns)"
+            print(f"RESULT:  {'✅ PASS' if ok else '❌ FAIL'}{note}")
 
     if gen_sql:
         total = passed + failed

@@ -4,7 +4,7 @@ FROM python:3.11-slim
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY chat_ui.py test_results.txt ./
+COPY chat_ui.py sql_engine.py test_results.txt ./
 COPY templates ./templates
 COPY static ./static
 ENV DB_PATH=/data/bitcoin.db
