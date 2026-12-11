@@ -23,8 +23,8 @@ import time
 
 import requests
 from flask import Flask, abort, jsonify, render_template, request
-from google import genai
-from google.genai import types
+
+import sql_engine
 
 app = Flask(__name__)
 app.json.sort_keys = False
@@ -39,33 +39,35 @@ ASKS_PER_MINUTE = 6         # per visitor IP
 ASKS_PER_DAY = 300          # whole site, protects the Gemini free quota
 _ask_log = {}               # ip -> list of timestamps
 _day = {"date": None, "count": 0}
+_rate_lock = threading.Lock()
+# Only trust X-Forwarded-For behind a reverse proxy you control; otherwise
+# anyone can send a fake header and dodge the per-visitor limit.
+TRUST_PROXY = os.environ.get("TRUST_PROXY") == "1"
+
+
+def client_ip():
+    if TRUST_PROXY and request.headers.get("X-Forwarded-For"):
+        return request.headers["X-Forwarded-For"].split(",")[0].strip()
+    return request.remote_addr or ""
 
 
 def _rate_limited(ip):
     now = time.time()
     today = time.strftime("%Y-%m-%d")
-    if _day["date"] != today:
-        _day["date"], _day["count"] = today, 0
-    if _day["count"] >= ASKS_PER_DAY:
-        return "The demo has hit its daily question limit. Please try again tomorrow."
-    recent = [t for t in _ask_log.get(ip, []) if now - t < 60]
-    if len(recent) >= ASKS_PER_MINUTE:
-        return "Too many questions in a minute. Wait a moment and try again."
-    recent.append(now)
-    _ask_log[ip] = recent
-    _day["count"] += 1
+    with _rate_lock:
+        if _day["date"] != today:
+            _day["date"], _day["count"] = today, 0
+            _ask_log.clear()  # drop visitors from previous days so the dict can't grow forever
+        if _day["count"] >= ASKS_PER_DAY:
+            return "The demo has hit its daily question limit. Please try again tomorrow."
+        recent = [t for t in _ask_log.get(ip, []) if now - t < 60]
+        if len(recent) >= ASKS_PER_MINUTE:
+            return "Too many questions in a minute. Wait a moment and try again."
+        recent.append(now)
+        _ask_log[ip] = recent
+        _day["count"] += 1
     return None
-MODEL = "gemini-2.5-flash"
 
-SYSTEM_PROMPT = (
-    "You are a SQL developer that is expert in Bitcoin and you answer natural "
-    "language questions about the bitcoind database in a sqlite database. "
-    "You always only respond with SQL statements that are correct. "
-    "Never include any explanation, markdown, or code fences. "
-    "Only output the raw SQL query and nothing else. "
-    "If the question cannot be answered from the Bitcoin database, "
-    "respond with exactly: CANNOT_ANSWER"
-)
 
 def connect_ro():
     """Read-only connection with a time limit on every query."""
@@ -73,71 +75,6 @@ def connect_ro():
     conn = sqlite3.connect(uri, uri=True, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     return conn
-
-
-def extract_schema(db_path):
-    conn = sqlite3.connect(f"file:{os.path.abspath(db_path)}?mode=ro", uri=True)
-    rows = conn.execute(
-        "SELECT sql FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY type DESC"
-    ).fetchall()
-    conn.close()
-    return "\n".join(r[0].strip() + ";" for r in rows)
-
-
-def clean_sql(text):
-    text = text.strip()
-    if "CANNOT_ANSWER" in text.upper():
-        return "CANNOT_ANSWER"
-    text = re.sub(r"```(?:sql)?", "", text, flags=re.IGNORECASE).strip()
-    text = re.sub(r"```", "", text).strip()
-    text = re.sub(r"^(sqlite|sql|here\s+is.*?:|answer:)\s*", "", text, flags=re.IGNORECASE).strip()
-    lines = text.split("\n")
-    for i, line in enumerate(lines):
-        if line.strip().upper().startswith(("SELECT", "WITH", "INSERT", "UPDATE", "DELETE", "CREATE", "DROP")):
-            text = "\n".join(lines[i:])
-            break
-    return text.strip()
-
-
-def generate_sql(question):
-    schema = extract_schema(DB_PATH)
-    client = genai.Client()
-    resp = client.models.generate_content(
-        model=MODEL,
-        contents=f"Database schema:\n{schema}\n\nQuestion: {question}\n\nReturn only raw SQLite SQL or CANNOT_ANSWER.",
-        config=types.GenerateContentConfig(system_instruction=SYSTEM_PROMPT, temperature=0),
-    )
-    return clean_sql(resp.text)
-
-
-def is_read_only(sql):
-    """Only a single SELECT/WITH statement may run. The connection is also
-    opened read-only, so this is a second line of defence."""
-    s = sql.strip().rstrip(";").strip()
-    if ";" in s:
-        return False
-    return bool(re.match(r"^(select|with)\b", s, flags=re.IGNORECASE))
-
-
-def run_query(sql):
-    conn = sqlite3.connect(f"file:{os.path.abspath(DB_PATH)}?mode=ro", uri=True)
-    deadline = time.time() + QUERY_TIMEOUT_SEC
-    # Returning non-zero from the progress handler aborts the query.
-    conn.set_progress_handler(lambda: 1 if time.time() > deadline else 0, 10_000)
-    try:
-        cur = conn.execute(sql)
-        cols = [c[0] for c in cur.description] if cur.description else []
-        rows = cur.fetchmany(MAX_ROWS + 1)
-        capped = len(rows) > MAX_ROWS
-        return cols, rows[:MAX_ROWS], capped, None
-    except sqlite3.OperationalError as e:
-        if "interrupted" in str(e):
-            return [], [], False, f"The query took longer than {QUERY_TIMEOUT_SEC} seconds and was stopped. Try a narrower question."
-        return [], [], False, str(e)
-    except sqlite3.Error as e:
-        return [], [], False, str(e)
-    finally:
-        conn.close()
 
 
 def should_chart(cols, rows):
@@ -373,37 +310,33 @@ def resolve(h):
     return jsonify({"type": None})
 
 
+def clean_history(raw):
+    """Previous question/SQL pairs the browser sends for follow-up questions."""
+    out = []
+    for h in (raw or [])[-sql_engine.HISTORY_TURNS:]:
+        if isinstance(h, dict) and isinstance(h.get("question"), str) and isinstance(h.get("sql"), str):
+            out.append({"question": h["question"][:500], "sql": h["sql"][:2000]})
+    return out
+
+
 @app.route("/ask", methods=["POST"])
 def ask():
-    question = (request.json or {}).get("question", "").strip()[:500]
+    body = request.get_json(silent=True) or {}
+    question = str(body.get("question", "")).strip()[:500]
     if not question:
         return jsonify({"error": "empty question"})
-    ip = request.headers.get("X-Forwarded-For", request.remote_addr or "").split(",")[0].strip()
-    limited = _rate_limited(ip)
+    limited = _rate_limited(client_ip())
     if limited:
         return jsonify({"error": limited})
     try:
-        t0 = time.time()
-        sql = generate_sql(question)
-        llm_ms = round((time.time() - t0) * 1000)
-        if sql == "CANNOT_ANSWER":
-            return jsonify({"cannot_answer": True, "llm_ms": llm_ms})
-        if not is_read_only(sql):
-            return jsonify({"sql": sql, "error": "Only read-only SELECT queries are allowed here."})
-        t1 = time.time()
-        cols, rows, capped, err = run_query(sql)
-        query_ms = round((time.time() - t1) * 1000)
-        if err:
-            return jsonify({"sql": sql, "error": err, "llm_ms": llm_ms})
-        return jsonify({
-            "sql": sql, "cols": cols,
-            "rows": [list(r) for r in rows],
-            "capped": capped, "max_rows": MAX_ROWS,
-            "llm_ms": llm_ms, "query_ms": query_ms,
-            "chart": should_chart(cols, rows),
-        })
+        r = sql_engine.answer(question, DB_PATH, history=clean_history(body.get("history")),
+                              max_rows=MAX_ROWS, timeout_s=QUERY_TIMEOUT_SEC)
     except Exception as e:
-        return jsonify({"error": str(e)})
+        return jsonify({"error": f"The model request failed: {e}"})
+    if "rows" in r:
+        r["max_rows"] = MAX_ROWS
+        r["chart"] = should_chart(r["cols"], r["rows"])
+    return jsonify(r)
 
 
 def start_background():
