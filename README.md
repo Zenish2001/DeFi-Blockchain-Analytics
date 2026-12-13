@@ -1,5 +1,7 @@
 # DeFi & Blockchain Analytics
 
+[![Bitcoin Text-to-SQL CI](https://github.com/Zenish2001/DeFi-Blockchain-Analytics/actions/workflows/bitcoin-text-to-sql.yml/badge.svg)](https://github.com/Zenish2001/DeFi-Blockchain-Analytics/actions/workflows/bitcoin-text-to-sql.yml)
+
 Two projects in one repository: a token exchange I built from scratch in Solidity, and a plain-English query tool for real Bitcoin data.
 
 | Project | What it is | Live | Code |
@@ -69,6 +71,21 @@ python chat_ui.py --db bitcoin.db                 # http://localhost:5000
 Details: [bitcoin-text-to-sql/README.md](bitcoin-text-to-sql/README.md)
 
 ---
+
+## Limits
+
+- **SimpleAMM runs on a testnet.** It trades free test tokens on Sepolia and has not been independently audited. 100% coverage means every line and branch is exercised by a test, not that the contract is safe with real money.
+- **A query can run and still be wrong.** The read-only connection, the authorizer and the time and row limits stop a query from changing data, not from answering the wrong question. That is why the SQL is always shown, and why the benchmark's misses are published (9 of 12 on the original set).
+- **The data is a slice of the chain.** The demo database holds the blocks synced from my node (147,741 transactions in 65 blocks), so answers describe those blocks, not all of Bitcoin.
+- **It depends on Gemini.** Questions that are not cached need a Gemini API key, and the public demo allows 6 questions a minute per visitor.
+
+## Documentation
+
+| Document | Contents |
+|---|---|
+| [SimpleAMM contracts](simple-amm/README.md) | The pool, the LP token, the price formula and the tests |
+| [SimpleAMM web interface](amm-web-ui/README.md) | Reading the pool without a wallet, trading with MetaMask, history from event logs |
+| [Bitcoin Text-to-SQL](bitcoin-text-to-sql/README.md) | Syncing the node, how a question becomes safe SQL, the benchmark and Docker |
 
 ## Layout
 
