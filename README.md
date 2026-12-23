@@ -7,7 +7,7 @@ Two projects in one repository: a token exchange I built from scratch in Solidit
 | Project | What it is | Live | Code |
 |---|---|---|---|
 | **SimpleAMM** | Uniswap v2-style exchange (Solidity) with a web interface | [simpleamm-zenish.vercel.app](https://simpleamm-zenish.vercel.app) | [`simple-amm/`](simple-amm/) · [`amm-web-ui/`](amm-web-ui/) |
-| **Bitcoin Text-to-SQL** | Ask questions about Bitcoin blocks in English, get SQL and data | [Live demo](http://18.224.206.193:8080) | [`bitcoin-text-to-sql/`](bitcoin-text-to-sql/) |
+| **Bitcoin Text-to-SQL** | Ask questions about Bitcoin blocks in English, get SQL and data | [Live demo](https://btc.zenishborad.me) | [`bitcoin-text-to-sql/`](bitcoin-text-to-sql/) |
 
 ## Skills shown
 

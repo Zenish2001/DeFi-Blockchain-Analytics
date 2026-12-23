@@ -2,7 +2,7 @@
 
 Ask questions about real Bitcoin blocks in plain English. Gemini writes the SQL, and it runs read-only on data synced from my own Bitcoin Core node.
 
-**[Live demo](http://18.224.206.193:8080)**
+**[Live demo](https://btc.zenishborad.me)**
 
 ![Bitcoin Text-to-SQL](../docs/bitcoin.png)
 
@@ -53,7 +53,7 @@ Your question + schema ──> Gemini 2.5 Flash ──> SQL ──> read-only qu
 
 12 questions with known answers, from easy to hard, comparing the results of Gemini's SQL with my reference SQL: **9 of 12 correct (75%)**. The three misses are medium and hard questions involving rankings and per-block aggregation. Details in `test_results.txt`, and on the live page.
 
-Two of those misses returned the right data in a different shape (columns swapped, or the block height without the count), which the exact-match grader counts as wrong. `test_cases.py --fair` grades on the data instead: column order doesn't matter, and a result may have extra or fewer columns as long as the shared ones match row for row. The prompt now also tells the model to return the identifier plus the ranked value, with the identifier first. `test_results.txt` is from before these prompt changes; re-run the benchmark to update it.
+Two of those misses returned the right data in a different shape (columns swapped, or the block height without the count), which the exact-match grader counts as wrong. `test_cases.py --fair` grades on the data instead: column order doesn't matter, and a result may have extra or fewer columns as long as the shared ones match row for row. The prompt now also tells the model to return the identifier plus the ranked value, with the identifier first. `test_results.txt` was recorded in July 2026, before these prompt changes and before the one-retry self-repair (December 2026); re-run the benchmark to update it. None of the three misses was an SQL error, so self-repair would not have changed them.
 
 ## Run it
 
